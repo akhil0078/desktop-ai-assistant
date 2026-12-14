@@ -1,4 +1,60 @@
-# Security backlog through Step 12.5
+# Security backlog through Step 13.8
+
+## SEC-13-01 — Pre-queued terminal input can satisfy explicit confirmation
+
+**Medium · Originally blocking · Verified resolved and closed in Step 13.8**
+
+Step 13.4 found that an interactive stream containing the Chrome request
+and a queued affirmative caused one mocked launch without a response after
+the preview. An interactive stream check cannot establish response freshness.
+
+Step 13.5 reproduced one mocked launch before correction and zero afterward.
+The shared terminal provider now requires an exact, unpredictable per-prompt
+code after the mandatory request audit. Authorization, target checks and
+audit ordering remain unchanged. Regression tests exercise simulated console
+queues, Python read-ahead, repeated requests, stale codes, failed prompts,
+revocation, audit failures and launch counts. Step 13.5 added 18 regression
+tests to the previous 145. All 163 passed.
+
+Step 13.6 independently passed 75/75 checks, including a historical control
+that reproduced one mocked launch with the old provider. The corrected
+provider allowed zero launches for the original queued input. No regression
+was found in SEC-12-01 or SEC-12-06. Native acceptance remained outstanding.
+
+For Step 13.7 the owner reported 15/15 native acceptance checks passed in
+VS Code integrated PowerShell. Calculator opened after a valid challenge
+and never opened on rejection. Queued and pasted affirmatives, stale codes,
+empty input, Ctrl+C and redirected input could not authorize execution.
+The owner confirmed the expected events in both logs and reported no codes
+in the reviewed excerpts. Windows launching was restored to disabled.
+
+**Closure rationale.** The original predictable response no longer grants
+consent. Independent fault simulations and native acceptance cover both denial
+and legitimate use. This closes the finding for synchronous, single-writer
+operation with trusted in-process code, terminal, Windows and OS randomness.
+The challenge cannot establish physical user presence or defeat software
+that reads and controls the terminal. See [scope and limits](windows-automation.md).
+
+### Other Step 13.4 findings (open, non-blocking)
+
+- SEC-13-02 (Low) — Disabled application identifiers are distinguishable through routing responses.
+- SEC-13-03 (Low) — Final authorization denial can leave an incomplete audit history.
+- INFO-13-01 (Informational) — Executable trust depends on protected installation directories.
+- INFO-13-02 (Informational) — Windows-specific dispatch coupling increases core router complexity.
+
+## Continuing Windows launch hardening after independent review
+
+- Verify executable identity, protected installation directory permissions,
+  final target revalidation, one-time grants and the restricted child environment
+  on each supported installation. Path checks cannot make process creation atomic.
+- Keep Settings blocked until the activation recipient can be verified. Review
+  packaged application activation separately before adding missing launchers.
+- Review the terminal-only provider, fixed previews and argument validation
+  against SEC-12-02 through SEC-12-05. No administrative closures in Step 13.2.
+- Review outcome correlation, rotation and interrupted launches before expanding
+  beyond synchronous, single-writer dispatch. See [launch limits](windows-automation.md).
+
+## Step 12 closure record
 
 Step 12.4 independently verified the two fixes below. The user approved
 administrative closure in Step 12.5. Evidence covers simulated protected

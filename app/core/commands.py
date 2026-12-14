@@ -4,6 +4,8 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
+from app.automation.windows import launcher, service
+from app.automation.windows.registry import lookup
 from app.security.permissions import (
     Confirm, Decision, Operation, PermissionManager, Requirements,
 )
@@ -80,7 +82,11 @@ class Registry:
         )
 
 
-def route(parsed: ParsedCommand, registry: Registry, confirm: Confirm | None = None) -> Result:
+def _route(parsed: ParsedCommand, registry: Registry, confirm: Confirm | None,
+           dispatch: Callable) -> Result:
+    from app.automation.windows.commands import OPEN, response as launch_response
+    from app.core.terminal import confirm_action
+
     denied = Result("This command is not supported yet.", success=False)
     key = parsed.name.lower()
     command = registry._lookup.get(key)
@@ -98,6 +104,27 @@ def route(parsed: ParsedCommand, registry: Registry, confirm: Confirm | None = N
         if type(policy) is Requirements:
             policy = replace(policy)
         snapshot = replace(command, permission=policy)
+        if command is OPEN:
+            app = lookup(parsed.arguments)
+            if key != "open" or app is None:
+                manager.authorize(None, None)
+                return Result("That application is not supported.", success=False)
+            definition = replace(app, policy=replace(app.policy))
+            policy = definition.policy
+            settings = manager.settings_snapshot()
+            if manager.evaluate(policy).decision is not Decision.REQUIRE_CONFIRMATION:
+                manager.authorize(Operation("open_" + app.key, app.preview, ""), policy)
+                return Result("Windows launch disabled or denied.", success=False)
+            if confirm is not confirm_action:
+                return Result("Interactive confirmation required.", success=False)
+            try:
+                operation = service.prepare(app, parsed.arguments)
+            except Exception:
+                operation = None
+            if operation is None:
+                manager.record_unavailable("open_" + app.key)
+                return Result("Application unavailable or target unverifiable.", success=False)
+            original = replace(operation, plan=replace(operation.plan))
         authorization = manager.authorize(operation, policy, confirm)
         if authorization.decision is not Decision.ALLOW:
             return denied if authorization.reason == "invalid_metadata" else Result(
@@ -105,17 +132,27 @@ def route(parsed: ParsedCommand, registry: Registry, confirm: Confirm | None = N
             )
         if manager.before_execution(operation, policy) is not True:
             return Result("Command not authorized. Security audit unavailable.", success=False)
+        if command is OPEN:
+            if (not service.unchanged(operation, original, definition, parsed.arguments)
+                    or parsed.name.lower() != key or manager.settings_snapshot() != settings
+                    or lookup(parsed.arguments) != definition or operation != original
+                    or authorization.reason != "confirmed"):
+                return Result("Launch target or policy changed. Request cancelled.", success=False)
+        elif operation != Operation(snapshot.name, snapshot.description, parsed.arguments):
+            return Result("Command not authorized.", success=False)
         if (registry.manager is not manager or registry._lookup.get(key) is not command
                 or registry._lookup.get(snapshot.name.lower()) is not command
                 or command != snapshot or command.handler is not snapshot.handler
-                or operation != Operation(snapshot.name, snapshot.description, parsed.arguments)
-                or manager.still_authorized(authorization, operation, command.permission) is not True):
+                or manager.still_authorized(authorization, operation, policy) is not True):
             return Result("Command not authorized.", success=False)
     except Exception:
         return Result("Command not authorized.", success=False)
 
     try:
-        response = snapshot.handler(operation.arguments)
+        if command is OPEN:
+            response = launch_response(dispatch(original.plan), definition.display)
+        else:
+            response = snapshot.handler(operation.arguments)
         if (type(response) is Result and type(response.message) is str
                 and type(response.success) is bool and type(response.exit_requested) is bool):
             result = response
@@ -128,3 +165,27 @@ def route(parsed: ParsedCommand, registry: Registry, confirm: Confirm | None = N
             result.exit_requested, result.success,
         )
     return result
+
+
+def _bind_router():
+    """Only the final router branch can issue a one-use OS launch grant."""
+    pending = {}
+
+    def consume(grant):
+        return pending.pop(grant, None) if type(grant) is object else None
+
+    def dispatch(plan):
+        grant = object()
+        pending[grant] = plan
+        try:
+            return launcher._launch(grant)
+        finally:
+            pending.pop(grant, None)
+
+    def route(parsed: ParsedCommand, registry: Registry, confirm: Confirm | None = None) -> Result:
+        return _route(parsed, registry, confirm, dispatch)
+
+    return route, consume
+
+
+route, _consume_launch = _bind_router()

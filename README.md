@@ -8,7 +8,10 @@ Step 12 implements the Security and Permission Manager. Step 12.4 independently
 verified exact audit persistence and final authorization revalidation.
 Step 12.5 closed SEC-12-01 and SEC-12-06 with user approval. The
 [security backlog](docs/security-backlog.md) records the evidence and open work.
-Only the seven basic built-ins are registered.
+Windows application launching is optional and disabled by default. Step 13.8
+closed SEC-13-01 after independent re-review and owner-confirmed native
+terminal acceptance. Four non-blocking Step 13 findings remain open.
+See [Windows launching and manual tests](docs/windows-automation.md).
 No network connection, AI model, API key or third-party package is required.
 
 ## Run and test
@@ -42,6 +45,7 @@ are 0 for success, 1 for I/O failure, 2 for configuration errors and 130 for Ctr
 | `version` | | Configured application name and version |
 | `status` | | Active capabilities without private settings |
 | `exit` | `quit` | Goodbye and normal shutdown |
+| `open <app>` | | Request an approved Windows application with confirmation |
 
 `main.py` requests an interactive session. Calling `run()` directly retains
 the startup-only check. Both `commands.text_commands_enabled` and
@@ -52,17 +56,34 @@ the startup-only check. Both `commands.text_commands_enabled` and
 - `app/core/commands.py` allows up to 512 printable characters including
   spaces, with tabs also accepted. It ignores blank lines, trims outer
   whitespace and normalizes only the command name. Argument case and internal
-  spacing are preserved for future use. Current commands accept no arguments.
+  spacing are preserved. Only `open` accepts an argument, a single approved ID.
 - The registry rejects conflicting names and aliases. The router matches
   exact names, calls only authorized handlers and returns a message,
   success flag and exit flag. Handler errors produce a generic response.
 - `app/core/builtins.py` builds the registry from public application metadata.
-  Status reports running capabilities. AI, automation and voice remain inactive.
+  Status reports Windows launch eligibility. AI, voice, browser control and
+  file automation remain inactive.
 
 Commands never go to a shell, Python interpreter or network service. Unknown
 commands have no fallback. The application never logs input, but a
 terminal can display typed text in scrollback. Do not enter credentials.
 See the [security backlog](docs/security-backlog.md) for open recommendations.
+
+## Optional Windows launching
+
+On 64-bit Windows 11, start from a non-elevated interactive terminal. For
+manual testing, change only `[automation].windows_enabled` to `true` in
+`config/settings.toml`, restart and try `open calculator`. Review the target
+and type the exact 12-character code shown for that request, then press Enter.
+Press Enter alone to cancel. Restore `false` and restart after testing.
+Keep the committed default disabled.
+
+Other requests are `open notepad`, `open paint`, `open explorer` and
+`open chrome`. A missing trusted launcher makes a target unavailable.
+`open settings` is recognized but blocked pending verified activation.
+There are no application aliases, filenames, URLs or extra options.
+An accepted request does not guarantee a visible window. Applications may
+restore private content or initiate their own network activity.
 
 ## Security and confirmation
 
@@ -94,8 +115,11 @@ SENSITIVE, DESTRUCTIVE or ALWAYS classification requires confirmation, even at
 LOW risk. HIGH always requires confirmation. CRITICAL always denies.
 
 The terminal displays the trusted action description and asks for one response.
-Only `yes` or `y` (case-insensitive) approves. No, blank or ambiguous input,
-cancel, EOF, Ctrl+C at the prompt, redirected streams and errors deny the action.
+Step 13.5 requires a fresh random code for every protected terminal prompt.
+Only the exact lowercase hexadecimal code followed by Enter approves once.
+Generic `yes` or `y`, blank input, stale codes, EOF, Ctrl+C, redirected
+streams and provider errors deny the action. The code is scoped to one
+prompt. It assumes a trusted terminal and does not prove human presence.
 The current immutable operation binds the canonical name and exact parsed
 arguments. The manager rechecks policy after approval. No approval is cached.
 Each dispatch creates a fresh operation. After all pre-execution writes,
@@ -105,7 +129,8 @@ then evaluates current capabilities and verifies that the decision still
 matches the approval for this operation. A mismatch or error denies dispatch
 without a second prompt. No logging or user callbacks run on the successful
 path between this check and handler invocation.
-The terminal avoids echoing arguments. None of the shipped commands prompts.
+The terminal avoids echoing arguments. Each available Windows launch requires
+a trusted interactive preview, one-time approval and mandatory auditing.
 Exercise this path with `.\.venv\Scripts\python.exe -m unittest tests.test_security -v`.
 
 Future commands must declare a nonempty set of permissions, risk and applicable
@@ -115,7 +140,7 @@ validate its arguments. Register it through the registry and dispatch through
 or external content. Only trusted application code may supply the confirmation
 callback. This is an in-process policy boundary, not a sandbox for plugins.
 Before introducing real side effects, add target-specific validation and a
-privacy-safe target preview. AI, voice, automation and persistence remain
+privacy-safe target preview. AI, voice, broader automation and persistence remain
 unimplemented. A configuration flag alone cannot create an action.
 
 ## Configuration
@@ -163,11 +188,11 @@ responses and credentials. The writer serializes deterministic UTF-8 JSON
 Lines with a single LF in binary mode to avoid Windows newline translation.
 
 - Only LOW risk with exactly BASIC permission and no confirmation requirement
-  is exempt. This covers the seven current commands. Every other permitted
+  is exempt. This covers the seven basic commands. Every other permitted
   invocation needs a fresh `pre_execution` record, including aliases and
   operations that need no confirmation.
 - When confirmation applies, the request must be recorded before prompting.
-  Acceptance must be recorded after the policy recheck. Neither a yes response
+  Acceptance must be recorded after the policy recheck. Neither a valid code
   nor an authorization result replaces the final pre-execution check.
 - Both the Step 12.1 security mirror in `assistant.log` and the dedicated
   journal must succeed. The mirror receives a separate message. Altered or
@@ -187,10 +212,13 @@ Lines with a single LF in binary mode to avoid Windows newline translation.
 
 ### Scope of the security review
 
-Approval covers only current local, non-privileged functionality with trusted
+Step 12 approval covers only the original local, non-privileged functionality with trusted
 in-process code, a single audit writer and synchronous command execution.
-Protected handlers were simulated. Privileged operations, concurrency,
-external AI integration and desktop automation each require a new security
+Step 12 used simulated protected handlers. Step 13 separately reviewed
+allowlisted, non-elevated Windows launches and tested the corrected confirmation
+flow with Calculator in the owner's VS Code integrated PowerShell terminal.
+Privileged operations, concurrency, external AI integration and broader
+desktop automation each require a new security
 assessment before activation. Review target validation, consent, data flows,
 execution isolation and audit retention for each new capability.
 
@@ -278,7 +306,9 @@ of templates and shared editor settings.
 - [x] Implement and test configuration, environment loading, logging and startup.
 - [x] Build and test the text interface and local command routing.
 - [x] Authorize commands and test single-use confirmation with simulated actions.
-- [ ] Validate action targets and previews before adding automation.
-- [ ] Add approved Windows actions and voice input and output.
+- [x] Validate launch targets and require target-specific previews.
+- [x] Add optional Windows application launching with mocked tests.
+- [x] Independently review launching and verify native confirmation on the tested Windows setup.
+- [ ] Assess packaged activation and future voice input and output.
 - [ ] Integrate hybrid AI providers and optional local memory.
 - [ ] Evaluate privacy, reliability and memory use on the target hardware.

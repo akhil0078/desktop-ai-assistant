@@ -1,6 +1,7 @@
 """Fail-closed policy for trusted command definitions and one dispatch at a time."""
 
 import logging
+from copy import deepcopy
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -75,6 +76,10 @@ class PermissionManager:
         self._logger = logger
         self._settings = settings
 
+    def settings_snapshot(self) -> dict:
+        """Compare effective settings around a protected Windows invocation."""
+        return deepcopy(self._settings)
+
     def _enabled(self) -> set[Permission]:
         settings = self._settings
         ai = settings["ai"]
@@ -132,6 +137,9 @@ class PermissionManager:
             return self._event(action, name, reason) is True
         except Exception:
             return False
+
+    def record_unavailable(self, identifier: str) -> None:
+        self._record("denied", identifier, "target_unavailable")
 
     def before_execution(self, operation: Operation, policy: Requirements | None) -> bool:
         """Only ordinary low-risk BASIC commands are exempt from mandatory audit."""

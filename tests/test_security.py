@@ -192,7 +192,9 @@ class SecurityTests(unittest.TestCase):
         output = io.StringIO()
         with patch("sys.stdin") as stream, redirect_stdout(output):
             stream.isatty.return_value = True
-            stream.readline.return_value = "yes\n"
+            stream.readline.side_effect = lambda *_: (
+                output.getvalue().split("Type ")[-1].split(" ")[0] + "\n"
+            )
             with patch.object(output, "isatty", return_value=True):
                 self.assertEqual(confirm_action(operation), "yes")
             self.assertEqual(confirm_action(operation), "")

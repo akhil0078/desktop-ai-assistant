@@ -2,6 +2,8 @@
 
 from datetime import datetime
 
+from app.automation.windows.commands import OPEN
+from app.automation.windows.resolver import supported
 from app.core.commands import Command, Registry, Result
 from app.core.config import load_settings
 from app.security.permissions import BASIC, PermissionManager
@@ -26,10 +28,16 @@ def build_registry(name: str, version: str, manager: PermissionManager | None = 
                               lambda _: Result(datetime.now().date().isoformat()), permission=BASIC))
     registry.register(Command("version", "Show application version.",
                               lambda _: Result(f"{name} {version}"), permission=BASIC))
-    registry.register(Command("status", "Show active capabilities.", lambda _: Result(
-        "Ready. Text commands and direct routing active. "
-        "AI, voice and automation inactive."
-    ), permission=BASIC))
+    registry.register(OPEN)
+
+    def status(_: str) -> Result:
+        state = "disabled"
+        if registry.resolve("open"):
+            state = "enabled (targets checked on request)" if supported() else "unsupported platform"
+        return Result("Ready. Text commands and direct routing active. "
+                      f"Windows launching: {state}. AI, voice and browser automation inactive.")
+
+    registry.register(Command("status", "Show active capabilities.", status, permission=BASIC))
     registry.register(Command("exit", "End this session.",
                               lambda _: Result("Goodbye!", exit_requested=True), ("quit",), BASIC))
     return registry
