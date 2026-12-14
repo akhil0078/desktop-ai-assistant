@@ -2,7 +2,11 @@
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+
+from app.security.permissions import (
+    Confirm, Decision, Operation, PermissionManager, Requirements,
+)
 
 MAX_INPUT = 512
 
@@ -35,12 +39,22 @@ class Command:
     description: str
     handler: Callable[[str], Result]
     aliases: tuple[str, ...] = ()
-    permission: str = "local"
+    permission: Requirements | None = None
     accepts_arguments: bool = False
 
 
+@dataclass(frozen=True)
+class CommandInfo:
+    """Public discovery data never exposes an executable handler."""
+
+    name: str
+    description: str
+    aliases: tuple[str, ...]
+
+
 class Registry:
-    def __init__(self):
+    def __init__(self, manager: PermissionManager):
+        self.manager = manager
         self._lookup: dict[str, Command] = {}
 
     def register(self, command: Command) -> None:
@@ -51,21 +65,66 @@ class Registry:
             raise ValueError("Duplicate command name or alias.")
         self._lookup.update(dict.fromkeys(keys, command))
 
-    def resolve(self, name: str) -> Command | None:
-        return self._lookup.get(name.lower())
+    def resolve(self, name: str) -> CommandInfo | None:
+        cmd = self._lookup.get(name.lower())
+        if cmd is None or self.manager.evaluate(cmd.permission).decision not in (
+            Decision.ALLOW, Decision.REQUIRE_CONFIRMATION
+        ):
+            return None
+        return CommandInfo(cmd.name, cmd.description, cmd.aliases)
 
-    def commands(self) -> tuple[Command, ...]:
-        return tuple(cmd for key, cmd in self._lookup.items() if key == cmd.name.lower())
+    def commands(self) -> tuple[CommandInfo, ...]:
+        return tuple(
+            info for key, cmd in self._lookup.items()
+            if key == cmd.name.lower() and (info := self.resolve(key)) is not None
+        )
 
 
-def route(parsed: ParsedCommand, registry: Registry) -> Result:
-    command = registry.resolve(parsed.name)
-    if command is None or command.permission != "local":
-        return Result("This command is not supported yet.", success=False)
-    if parsed.arguments and not command.accepts_arguments:
+def route(parsed: ParsedCommand, registry: Registry, confirm: Confirm | None = None) -> Result:
+    denied = Result("This command is not supported yet.", success=False)
+    key = parsed.name.lower()
+    command = registry._lookup.get(key)
+    if command is None:
+        registry.manager.authorize(None, None)
+        return denied
+    if parsed.arguments and command.accepts_arguments is not True:
         return Result("This command takes no arguments.", success=False)
+    manager = registry.manager
+    operation = Operation(command.name, command.description, parsed.arguments)
+    result = Result("Unable to complete this command.", success=False)
     try:
-        return command.handler(parsed.arguments)
+        # Snapshot trusted metadata before any prompt or logging callback.
+        policy = command.permission
+        if type(policy) is Requirements:
+            policy = replace(policy)
+        snapshot = replace(command, permission=policy)
+        authorization = manager.authorize(operation, policy, confirm)
+        if authorization.decision is not Decision.ALLOW:
+            return denied if authorization.reason == "invalid_metadata" else Result(
+                "Command not authorized.", success=False
+            )
+        if manager.before_execution(operation, policy) is not True:
+            return Result("Command not authorized. Security audit unavailable.", success=False)
+        if (registry.manager is not manager or registry._lookup.get(key) is not command
+                or registry._lookup.get(snapshot.name.lower()) is not command
+                or command != snapshot or command.handler is not snapshot.handler
+                or operation != Operation(snapshot.name, snapshot.description, parsed.arguments)
+                or manager.still_authorized(authorization, operation, command.permission) is not True):
+            return Result("Command not authorized.", success=False)
     except Exception:
-        # Handler errors can contain private arguments. Keep them out of diagnostics.
-        return Result("Unable to complete this command.", success=False)
+        return Result("Command not authorized.", success=False)
+
+    try:
+        response = snapshot.handler(operation.arguments)
+        if (type(response) is Result and type(response.message) is str
+                and type(response.success) is bool and type(response.exit_requested) is bool):
+            result = response
+    except Exception:
+        # Never include exception details or command arguments in output.
+        pass
+    if not manager.after_execution(operation, policy, result.success):
+        return Result(
+            result.message + " Warning: outcome audit failed. Do not retry automatically.",
+            result.exit_requested, result.success,
+        )
+    return result

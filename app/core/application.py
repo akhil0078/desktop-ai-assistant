@@ -7,6 +7,7 @@ from pathlib import Path
 from app.core.builtins import build_registry
 from app.core.config import ROOT, ConfigurationError, load_environment, load_settings
 from app.core.terminal import interact
+from app.security.permissions import PermissionManager
 from app.utils.logging_setup import application_logger
 
 
@@ -27,7 +28,8 @@ def run(
                 if interactive:
                     if (settings["commands"]["text_commands_enabled"]
                             and settings["ai"]["direct_command_routing_enabled"]):
-                        interact(build_registry(app["name"], app["version"]))
+                        manager = PermissionManager(settings, logger)
+                        interact(build_registry(app["name"], app["version"], manager))
                     else:
                         print("Assistant: Text commands or direct routing disabled.")
             finally:

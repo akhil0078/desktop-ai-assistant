@@ -9,6 +9,7 @@ from app.core.application import run
 from app.core.builtins import build_registry
 from app.core.commands import MAX_INPUT, Command, ParsedCommand, Result, parse_command, route
 from app.core.config import load_settings
+from app.security.permissions import BASIC
 
 
 class CommandTests(unittest.TestCase):
@@ -44,13 +45,13 @@ class CommandTests(unittest.TestCase):
         self.assertIsNone(self.registry.resolve("a"))
 
     def test_dynamic_help(self):
-        self.registry.register(Command("example", "Example description", Mock(), ("ex",)))
+        self.registry.register(Command("example", "Example description", Mock(), ("ex",), BASIC))
         help_text = self.send("help").message
         self.assertIn("example, ex - Example description", help_text)
         self.assertIn("exit, quit", help_text)
 
     def test_arguments(self):
-        self.registry.register(Command("sample", "Test", Result, accepts_arguments=True))
+        self.registry.register(Command("sample", "Test", Result, permission=BASIC, accepts_arguments=True))
         self.assertEqual(self.send("sample Mixed  Case").message, "Mixed  Case")
 
     def test_version_and_status(self):
@@ -79,7 +80,7 @@ class CommandTests(unittest.TestCase):
 
     def test_failure(self):
         handler = Mock(side_effect=RuntimeError("private-marker"))
-        self.registry.register(Command("fail", "Test", handler))
+        self.registry.register(Command("fail", "Test", handler, permission=BASIC))
         result = self.send("fail")
         self.assertFalse(result.success)
         self.assertNotIn("private-marker", result.message)

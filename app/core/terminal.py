@@ -1,12 +1,13 @@
-"""Blocking, single-session text interface. No command history or logging."""
+"""Blocking, single-session text interface. No command history or input logging."""
 
 import sys
 
 from app.core.commands import MAX_INPUT, Registry, parse_command, route
+from app.security.permissions import Operation
 
 
-def read_line() -> str:
-    print("You: ", end="", flush=True)
+def read_line(prompt: str = "You: ") -> str:
+    print(prompt, end="", flush=True)
     line = sys.stdin.readline(MAX_INPUT + 1)
     if not line:
         raise EOFError
@@ -16,6 +17,16 @@ def read_line() -> str:
             if chunk.endswith("\n"):
                 break
     return line.removesuffix("\n")
+
+
+def confirm_action(operation: Operation) -> str:
+    """Never take consent from a pipe or echo potentially private arguments."""
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        return ""
+    print(f"Assistant: {operation.name} - {operation.description}")
+    if operation.arguments:
+        print("This applies only to the arguments you just entered.")
+    return read_line("Confirm this action once [yes/no]: ")
 
 
 def interact(registry: Registry) -> None:
@@ -35,7 +46,7 @@ def interact(registry: Registry) -> None:
             continue
         if parsed is None:
             continue
-        result = route(parsed, registry)
+        result = route(parsed, registry, confirm_action)
         print(f"Assistant: {result.message}")
         if result.exit_requested:
             return

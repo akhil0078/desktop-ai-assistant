@@ -4,8 +4,11 @@ A personal Windows 11 project for controlling desktop tasks through text and voi
 
 ## Current status
 
-Step 11 adds a local text session to the existing configuration, logging and
-shutdown lifecycle. Only registered built-ins are available.
+Step 12 implements the Security and Permission Manager. Step 12.4 independently
+verified exact audit persistence and final authorization revalidation.
+Step 12.5 closed SEC-12-01 and SEC-12-06 with user approval. The
+[security backlog](docs/security-backlog.md) records the evidence and open work.
+Only the seven basic built-ins are registered.
 No network connection, AI model, API key or third-party package is required.
 
 ## Run and test
@@ -51,16 +54,69 @@ the startup-only check. Both `commands.text_commands_enabled` and
   whitespace and normalizes only the command name. Argument case and internal
   spacing are preserved for future use. Current commands accept no arguments.
 - The registry rejects conflicting names and aliases. The router matches
-  exact names, calls only registered local handlers and returns a message,
+  exact names, calls only authorized handlers and returns a message,
   success flag and exit flag. Handler errors produce a generic response.
 - `app/core/builtins.py` builds the registry from public application metadata.
   Status reports running capabilities. AI, automation and voice remain inactive.
 
 Commands never go to a shell, Python interpreter or network service. Unknown
-commands have no fallback. Permission metadata is reserved for future use.
-No permission manager exists yet. The application never logs input, but a
+commands have no fallback. The application never logs input, but a
 terminal can display typed text in scrollback. Do not enter credentials.
 See the [security backlog](docs/security-backlog.md) for open recommendations.
+
+## Security and confirmation
+
+`app/security/permissions.py` evaluates typed, immutable command requirements
+against the validated settings. The router looks up the command, checks its
+argument contract and asks the permission manager for authorization. Dispatch
+requires `ALLOW` and a successful pre-execution audit when applicable.
+`DENY` stops execution. `REQUIRE_CONFIRMATION` starts the one-time approval
+flow. Neither an earlier approval nor a previous invocation's decision can
+authorize a new request, even with identical arguments.
+Missing metadata, unknown permissions, disabled
+capabilities and evaluation errors deny execution. Help uses the same policy
+to hide denied entries. Discovery returns descriptions without handlers.
+
+All listed permissions must be enabled. The text interface also requires both
+text commands and direct routing. No configuration changes are needed.
+
+| Permission | Policy |
+| --- | --- |
+| BASIC | Available for the existing local commands |
+| WINDOWS, BROWSER, FILE | Require their individual automation flags, all off |
+| LOCAL_AI | Requires the model flag and local or hybrid mode, off |
+| CLOUD_AI | Requires cloud flag, cloud or hybrid mode and external sharing, off |
+| EXTERNAL_SHARING | Requires explicit sharing opt-in, off |
+| SHELL, PRIVILEGED | Always denied |
+
+After capability checks, LOW and MEDIUM allow ordinary operations. Any
+SENSITIVE, DESTRUCTIVE or ALWAYS classification requires confirmation, even at
+LOW risk. HIGH always requires confirmation. CRITICAL always denies.
+
+The terminal displays the trusted action description and asks for one response.
+Only `yes` or `y` (case-insensitive) approves. No, blank or ambiguous input,
+cancel, EOF, Ctrl+C at the prompt, redirected streams and errors deny the action.
+The current immutable operation binds the canonical name and exact parsed
+arguments. The manager rechecks policy after approval. No approval is cached.
+Each dispatch creates a fresh operation. After all pre-execution writes,
+the router checks both registry entries (requested and canonical), the handler,
+metadata and exact arguments against the original invocation. The manager
+then evaluates current capabilities and verifies that the decision still
+matches the approval for this operation. A mismatch or error denies dispatch
+without a second prompt. No logging or user callbacks run on the successful
+path between this check and handler invocation.
+The terminal avoids echoing arguments. None of the shipped commands prompts.
+Exercise this path with `.\.venv\Scripts\python.exe -m unittest tests.test_security -v`.
+
+Future commands must declare a nonempty set of permissions, risk and applicable
+confirmation flags in trusted code. Give each a safe, specific description and
+validate its arguments. Register it through the registry and dispatch through
+`route()`. Never derive metadata or consent from command text, model output
+or external content. Only trusted application code may supply the confirmation
+callback. This is an in-process policy boundary, not a sandbox for plugins.
+Before introducing real side effects, add target-specific validation and a
+privacy-safe target preview. AI, voice, automation and persistence remain
+unimplemented. A configuration flag alone cannot create an action.
 
 ## Configuration
 
@@ -95,14 +151,67 @@ first equals sign separates the key and value. Quotes, inline comments,
 escapes and variable references are literal. Multiline values and shell
 `export` syntax are unsupported. Malformed assignments stop startup.
 
+## Mandatory security auditing
+
+Ordinary Python logging may suppress a write failure or change a message.
+File growth alone cannot prove which bytes were stored. Step 12.3 uses a
+dedicated journal writer in `app/security/audit.py`. The journal is
+`logs/security-audit.log` with three rotating backups and a 1 MiB threshold.
+An immutable event contains a unique event ID, UTC time, event type,
+registered command identifier and reason code. It excludes arguments,
+responses and credentials. The writer serializes deterministic UTF-8 JSON
+Lines with a single LF in binary mode to avoid Windows newline translation.
+
+- Only LOW risk with exactly BASIC permission and no confirmation requirement
+  is exempt. This covers the seven current commands. Every other permitted
+  invocation needs a fresh `pre_execution` record, including aliases and
+  operations that need no confirmation.
+- When confirmation applies, the request must be recorded before prompting.
+  Acceptance must be recorded after the policy recheck. Neither a yes response
+  nor an authorization result replaces the final pre-execution check.
+- Both the Step 12.1 security mirror in `assistant.log` and the dedicated
+  journal must succeed. The mirror receives a separate message. Altered or
+  suppressed events, including ERROR and CRITICAL thresholds, block protected
+  commands. A console message or a successful mirror alone cannot grant access.
+- After checking the write count, flushing and calling `os.fsync`, the writer
+  opens a separate binary reader, checks file identity and exact size, and
+  compares the appended bytes at the original offset to the expected bytes.
+  Uncertain writes are never retried automatically. A missing final newline in
+  the active journal blocks further appends until resolved or rotated.
+  Basic commands remain available if the journal fails. The application
+  still requires its ordinary startup log to open.
+- A pre-execution record reports intent only. After a handler returns or raises
+  an ordinary exception, the router attempts a separate outcome record. If that
+  fails, it preserves the result and warns against automatic retry. It cannot
+  roll back an action. Denied actions remain denied even when logging fails.
+
+### Scope of the security review
+
+Approval covers only current local, non-privileged functionality with trusted
+in-process code, a single audit writer and synchronous command execution.
+Protected handlers were simulated. Privileged operations, concurrency,
+external AI integration and desktop automation each require a new security
+assessment before activation. Review target validation, consent, data flows,
+execution isolation and audit retention for each new capability.
+
+The last check observes current policy, without tracking intervening
+changes that were reversed. Concurrent policy updates require synchronization
+before deployment. Readback does not protect history against later edits,
+prove hardware durability or make an external action atomic. A crash can
+leave an outcome unknown. Run the focused tests with simulated handlers using
+`.\.venv\Scripts\python.exe -m unittest tests.test_audit tests.test_integrity -v`.
+
 ## Logging
 
 `app/utils/logging_setup.py` creates a dedicated logger per run with timestamped
 console output on stderr and a rotating UTF-8 file at `logs/assistant.log`.
 Rotation retains three backups of up to 1 MiB each. Git ignores these logs.
 Supported thresholds are DEBUG, INFO, WARNING, ERROR and CRITICAL. At levels
-above INFO, normal lifecycle messages are suppressed. Only fixed lifecycle
-messages are logged. Keep credentials, configuration dumps and user input out
+above INFO, normal lifecycle messages are suppressed. Security warnings report
+denials, invalid metadata, evaluation failures and confirmation outcomes with
+fixed reason codes and bounded registered identifiers. Unknown input uses a
+constant identifier. ERROR and CRITICAL thresholds suppress warnings.
+Keep credentials, configuration dumps, confirmations and user input out
 of log messages. The logger does not automatically redact arbitrary text.
 
 ## Development environment
@@ -138,7 +247,7 @@ Desktop-AI-Assistant/
 │   ├── automation/        Windows actions
 │   ├── core/              Configuration, lifecycle, routing and terminal
 │   ├── memory/            Personal preferences
-│   ├── security/          Validation and permissions
+│   ├── security/          Permission policies and confirmation decisions
 │   ├── utils/             Logging setup
 │   └── voice/             Speech input and output
 ├── config/settings.toml   Shared defaults
@@ -168,7 +277,8 @@ of templates and shared editor settings.
 - [x] Define environment and application defaults.
 - [x] Implement and test configuration, environment loading, logging and startup.
 - [x] Build and test the text interface and local command routing.
-- [ ] Design permissions and validate sensitive actions before adding automation.
+- [x] Authorize commands and test single-use confirmation with simulated actions.
+- [ ] Validate action targets and previews before adding automation.
 - [ ] Add approved Windows actions and voice input and output.
 - [ ] Integrate hybrid AI providers and optional local memory.
 - [ ] Evaluate privacy, reliability and memory use on the target hardware.
