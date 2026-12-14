@@ -4,8 +4,8 @@ A personal Windows 11 project for controlling desktop tasks through text and voi
 
 ## Current status
 
-Step 10 implements startup, configuration validation, logging and shutdown.
-There is no command loop yet. The program exits after checking readiness.
+Step 11 adds a local text session to the existing configuration, logging and
+shutdown lifecycle. Only registered built-ins are available.
 No network connection, AI model, API key or third-party package is required.
 
 ## Run and test
@@ -17,12 +17,50 @@ From the project root in PowerShell with the existing Python 3.14 environment, r
 .\.venv\Scripts\python.exe -m unittest discover -v
 ```
 
+At the prompt, type `help` to list commands. Use `exit`, `quit` or EOF
+(Ctrl+Z then Enter on Windows) to close normally. Ctrl+C interrupts the session.
+Run the test command after exiting.
+
 Tests use temporary directories and synthetic environment values. They never
 read the private project `.env`. The entry point delegates to
 `app/core/application.py`, which loads settings, resolves the environment,
 checks cloud key availability and opens logging. It displays the application
-name, version and environment, then closes the handlers. Exit codes are 0 for
-success, 1 for startup I/O failure, 2 for configuration errors and 130 for Ctrl+C.
+name, version and environment and closes handlers after the session. Exit codes
+are 0 for success, 1 for I/O failure, 2 for configuration errors and 130 for Ctrl+C.
+
+## Local commands
+
+| Command | Alias | Response |
+| --- | --- | --- |
+| `hello` | `hi` | Greeting |
+| `help` | | Current registry entries and descriptions |
+| `time` | | Local time in 24-hour format |
+| `date` | | Local date in YYYY-MM-DD format |
+| `version` | | Configured application name and version |
+| `status` | | Active capabilities without private settings |
+| `exit` | `quit` | Goodbye and normal shutdown |
+
+`main.py` requests an interactive session. Calling `run()` directly retains
+the startup-only check. Both `commands.text_commands_enabled` and
+`ai.direct_command_routing_enabled` must be true to enter the loop.
+
+- `app/core/terminal.py` reads one line at a time, discards oversized lines
+  and prints results. No command history is saved by the application.
+- `app/core/commands.py` allows up to 512 printable characters including
+  spaces, with tabs also accepted. It ignores blank lines, trims outer
+  whitespace and normalizes only the command name. Argument case and internal
+  spacing are preserved for future use. Current commands accept no arguments.
+- The registry rejects conflicting names and aliases. The router matches
+  exact names, calls only registered local handlers and returns a message,
+  success flag and exit flag. Handler errors produce a generic response.
+- `app/core/builtins.py` builds the registry from public application metadata.
+  Status reports running capabilities. AI, automation and voice remain inactive.
+
+Commands never go to a shell, Python interpreter or network service. Unknown
+commands have no fallback. Permission metadata is reserved for future use.
+No permission manager exists yet. The application never logs input, but a
+terminal can display typed text in scrollback. Do not enter credentials.
+See the [security backlog](docs/security-backlog.md) for open recommendations.
 
 ## Configuration
 
@@ -98,7 +136,7 @@ Desktop-AI-Assistant/
 │   ├── __init__.py
 │   ├── ai/                Local and cloud providers
 │   ├── automation/        Windows actions
-│   ├── core/              Configuration and application lifecycle
+│   ├── core/              Configuration, lifecycle, routing and terminal
 │   ├── memory/            Personal preferences
 │   ├── security/          Validation and permissions
 │   ├── utils/             Logging setup
@@ -129,7 +167,8 @@ of templates and shared editor settings.
 - [x] Initialize local Git and document development guidelines.
 - [x] Define environment and application defaults.
 - [x] Implement and test configuration, environment loading, logging and startup.
-- [ ] Build and test text command routing and action validation.
+- [x] Build and test the text interface and local command routing.
+- [ ] Design permissions and validate sensitive actions before adding automation.
 - [ ] Add approved Windows actions and voice input and output.
 - [ ] Integrate hybrid AI providers and optional local memory.
 - [ ] Evaluate privacy, reliability and memory use on the target hardware.
