@@ -1,0 +1,39 @@
+# Planned defaults only. Keep credentials out of this file.
+[application]
+name = "Desktop AI Assistant"
+version = "0.1.0"
+debug = false
+
+[ai]
+mode = "hybrid"
+direct_command_routing_enabled = true
+cloud_ai_enabled = false
+local_model_enabled = false
+
+[commands]
+text_commands_enabled = true
+max_concurrent_tasks = 1
+
+[voice]
+recognition_enabled = false
+text_to_speech_enabled = false
+continuous_listening_enabled = false
+
+[automation]
+windows_enabled = false
+browser_enabled = false
+file_enabled = false
+
+[security]
+require_confirmation_for_sensitive_operations = true
+require_confirmation_for_destructive_operations = true
+allow_arbitrary_shell_commands = false
+require_administrator_privileges = false
+allow_external_data_sharing = false
+
+[memory]
+conversation_persistence_enabled = false
+
+[logging]
+level = "INFO"
+log_sensitive_data = false
