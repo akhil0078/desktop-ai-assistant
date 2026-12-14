@@ -4,9 +4,25 @@ A personal Windows 11 project for controlling desktop tasks through text and voi
 
 ## Current status
 
-Step 9 defines configuration defaults. The entry point and package files are
-empty. Configuration loading, command routing, AI, voice, automation, security
-checks, memory and logging are planned. No settings take effect yet.
+Step 10 implements startup, configuration validation, logging and shutdown.
+There is no command loop yet. The program exits after checking readiness.
+No network connection, AI model, API key or third-party package is required.
+
+## Run and test
+
+From the project root in PowerShell with the existing Python 3.14 environment, run
+
+```powershell
+.\.venv\Scripts\python.exe main.py
+.\.venv\Scripts\python.exe -m unittest discover -v
+```
+
+Tests use temporary directories and synthetic environment values. They never
+read the private project `.env`. The entry point delegates to
+`app/core/application.py`, which loads settings, resolves the environment,
+checks cloud key availability and opens logging. It displays the application
+name, version and environment, then closes the handlers. Exit codes are 0 for
+success, 1 for startup I/O failure, 2 for configuration errors and 130 for Ctrl+C.
 
 ## Configuration
 
@@ -20,10 +36,36 @@ checks, memory and logging are planned. No settings take effect yet.
   Never commit this file or put credentials in templates, TOML, source code,
   workspace settings or logs. Never force-add ignored secrets.
 
-The planned loader will parse TOML with Python's built-in `tomllib`, read
-`APP_ENV` and `OPENAI_API_KEY` from the process environment with a local
-`.env` fallback, and validate settings before use. Supplying a key alone
-will never enable cloud access.
+`app/core/config.py` resolves paths from the project root, independent of the
+launch directory. `load_settings()` parses TOML using `tomllib` and validates
+all eight sections. Missing or unknown fields, wrong types and unsupported
+values stop startup. Versions use three numeric components. AI mode accepts
+`hybrid`, `local` or `cloud`. Task counts must be positive integers.
+Both confirmation requirements must stay enabled. Arbitrary shell execution
+and sensitive logging must stay disabled.
+
+`load_environment()` reads only `APP_ENV` and `OPENAI_API_KEY` into an
+application-local object. Process variables take priority even when empty,
+then the first matching assignment in the optional root `.env` applies.
+The process environment is never modified. The environment defaults to
+`development` and also accepts `test`, `staging` or `production`. A blank
+key is valid while cloud AI is disabled. A key alone cannot enable cloud access.
+
+Use UTF-8 with one `KEY=VALUE` per line. Blank lines and full-line comments
+starting with `#` are ignored. Surrounding whitespace is trimmed. Only the
+first equals sign separates the key and value. Quotes, inline comments,
+escapes and variable references are literal. Multiline values and shell
+`export` syntax are unsupported. Malformed assignments stop startup.
+
+## Logging
+
+`app/utils/logging_setup.py` creates a dedicated logger per run with timestamped
+console output on stderr and a rotating UTF-8 file at `logs/assistant.log`.
+Rotation retains three backups of up to 1 MiB each. Git ignores these logs.
+Supported thresholds are DEBUG, INFO, WARNING, ERROR and CRITICAL. At levels
+above INFO, normal lifecycle messages are suppressed. Only fixed lifecycle
+messages are logged. Keep credentials, configuration dumps and user input out
+of log messages. The logger does not automatically redact arbitrary text.
 
 ## Development environment
 
@@ -56,10 +98,10 @@ Desktop-AI-Assistant/
 │   ├── __init__.py
 │   ├── ai/                Local and cloud providers
 │   ├── automation/        Windows actions
-│   ├── core/              Command routing
+│   ├── core/              Configuration and application lifecycle
 │   ├── memory/            Personal preferences
 │   ├── security/          Validation and permissions
-│   ├── utils/             Shared helpers
+│   ├── utils/             Logging setup
 │   └── voice/             Speech input and output
 ├── config/settings.toml   Shared defaults
 ├── data/                  Private runtime state
@@ -86,7 +128,7 @@ of templates and shared editor settings.
 - [x] Prepare the workspace and Python package structure.
 - [x] Initialize local Git and document development guidelines.
 - [x] Define environment and application defaults.
-- [ ] Implement and test configuration loading and validation.
+- [x] Implement and test configuration, environment loading, logging and startup.
 - [ ] Build and test text command routing and action validation.
 - [ ] Add approved Windows actions and voice input and output.
 - [ ] Integrate hybrid AI providers and optional local memory.
